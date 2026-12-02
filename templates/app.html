@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>__TITLE__</title>
+<style>
+:root{
+  --bg:#faf9f7; --card:#ffffff; --fg:#1f2328; --muted:#6b7280; --line:#e6e2da; --soft:#f3f1ec;
+  --today:#fff6d6; --sat:#2563eb; --sun:#dc2626; --ok:#15803d; --todo:#b91c1c; --warn:#b45309;
+  --warnbg:#fff4e0; --errbg:#fde8e8; --blk:#9ca3af;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#16181b; --card:#1e2125; --fg:#e8e6e1; --muted:#9aa0a6; --line:#33373d; --soft:#272a2f;
+    --today:#3b3414; --sat:#7aa7ff; --sun:#ff8a8a; --ok:#4ade80; --todo:#ff8a8a; --warn:#fbbf24;
+    --warnbg:#3a2d12; --errbg:#3d1f1f; --blk:#6b7280;
+  }
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);
+  font:14px/1.5 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif}
+header{padding:14px 16px 8px;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px}
+h1{font-size:18px;margin:0}
+#updated{color:var(--muted);font-size:12px}
+.wrap{padding:0 16px 40px;max-width:1400px;margin:0 auto}
+.banner{margin:6px 16px;padding:8px 12px;border-radius:8px;font-size:13px}
+.banner.warn{background:var(--warnbg);color:var(--warn)}
+.banner.err{background:var(--errbg);color:var(--todo)}
+nav{display:flex;gap:4px;padding:0 16px;border-bottom:1px solid var(--line);margin-top:6px}
+nav button{background:none;border:0;border-bottom:2px solid transparent;padding:8px 12px;color:var(--muted);
+  font:inherit;cursor:pointer}
+nav button[aria-selected=true]{color:var(--fg);border-bottom-color:var(--fg);font-weight:600}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+.toolbar button,.toolbar select{background:var(--card);color:var(--fg);border:1px solid var(--line);
+  border-radius:8px;padding:5px 10px;font:inherit;cursor:pointer}
+.toolbar .spacer{flex:1}
+.toolbar label{display:flex;gap:6px;align-items:center;color:var(--muted);cursor:pointer}
+
+/* タイムライン */
+.tl{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.tl-row{display:flex}
+.tl-name{position:sticky;left:0;z-index:4;flex:none;width:112px;padding:0 10px;background:var(--card);
+  border-right:1px solid var(--line);display:flex;align-items:center;gap:6px;font-weight:600;font-size:13px;
+  overflow:hidden;white-space:nowrap}
+.tl-name i{width:10px;height:10px;border-radius:50%;flex:none}
+.tl-head .tl-name{height:40px;color:var(--muted);font-weight:400}
+.tl-head .dh{flex:none;height:40px;text-align:center;font-size:11px;line-height:1.25;padding-top:4px;
+  border-left:1px solid var(--line);color:var(--muted)}
+.dh b{display:block;font-size:12px;color:var(--fg)}
+.dh.sat,.dh.sat b{color:var(--sat)} .dh.sun,.dh.sun b{color:var(--sun)}
+.dh.today{background:var(--today)}
+.tl-body .tl-row{border-top:1px solid var(--line)}
+.days{position:relative;display:flex;height:54px}
+.cell{flex:none;height:100%;border-left:1px solid var(--line)}
+.cell.sat{background:color-mix(in srgb,var(--sat) 6%,transparent)}
+.cell.sun{background:color-mix(in srgb,var(--sun) 6%,transparent)}
+.cell.today{background:var(--today)}
+.bar{position:absolute;top:6px;height:24px;border-radius:7px;font-size:11px;display:flex;align-items:center;
+  padding:0 7px;overflow:hidden;white-space:nowrap;cursor:pointer;font-weight:600;box-shadow:0 1px 0 rgba(0,0,0,.12)}
+.bar.cut-l{border-top-left-radius:0;border-bottom-left-radius:0}
+.bar.cut-r{border-top-right-radius:0;border-bottom-right-radius:0}
+.blk{position:absolute;top:11px;height:14px;border:1px dashed var(--blk);border-radius:4px;cursor:pointer;
+  background:repeating-linear-gradient(45deg,color-mix(in srgb,var(--blk) 35%,transparent) 0 4px,transparent 4px 8px)}
+.cm{position:absolute;top:33px;width:19px;height:19px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  font-size:11px;font-weight:700;cursor:pointer;border:2px solid transparent;line-height:1;background:var(--card)}
+.cm.ok{background:var(--ok);color:#fff}
+.cm.todo{border-color:var(--todo);color:var(--todo)}
+.cm.extra{border-style:dashed}
+.cm.same{box-shadow:0 0 0 2px #f59e0b}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin:10px 2px;color:var(--muted);font-size:12px;align-items:center}
+.legend>span{display:inline-flex;align-items:center;gap:6px}
+.legend .cm{position:static;width:17px;height:17px;font-size:10px;cursor:default}
+.detail{margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);min-height:44px}
+.detail .muted{color:var(--muted)}
+
+/* 清掃一覧 */
+.day-group{margin:14px 0 0}
+.day-title{font-weight:700;font-size:13px;padding:4px 2px;display:flex;gap:8px;align-items:baseline}
+.day-title .rel{font-weight:400;color:var(--muted);font-size:12px}
+.day-title.sat{color:var(--sat)} .day-title.sun{color:var(--sun)}
+.item{display:flex;gap:10px;padding:10px 12px;background:var(--card);border:1px solid var(--line);border-radius:10px;margin-top:6px}
+.item .dot{width:10px;border-radius:5px;flex:none}
+.item .main{flex:1;min-width:0}
+.item .name{font-weight:700}
+.item .sub{color:var(--muted);font-size:12.5px;margin-top:2px}
+.badge{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;margin-left:6px;font-weight:600;vertical-align:1px}
+.badge.todo{background:var(--errbg);color:var(--todo)}
+.badge.same{background:var(--warnbg);color:var(--warn)}
+.badge.extra{background:var(--soft);color:var(--muted)}
+.who{display:inline-block;margin:2px 8px 0 0;padding:1px 8px;border-radius:6px;background:var(--soft);color:var(--fg);font-size:12.5px}
+.empty{color:var(--muted);padding:24px 4px}
+
+/* 設定・状態 */
+h2{font-size:15px;margin:22px 0 8px}
+table.t{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden;font-size:13px}
+table.t th,table.t td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+table.t th{background:var(--soft);color:var(--muted);font-weight:600;font-size:12px}
+table.t tr:last-child td{border-bottom:0}
+.url{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;word-break:break-all;color:var(--muted)}
+button.copy{background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:7px;padding:3px 9px;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
+.st-ok{color:var(--ok)} .st-stale{color:var(--warn)} .st-failed{color:var(--todo)}
+.note{color:var(--muted);font-size:12.5px;margin:6px 2px}
+details{margin-top:6px} summary{cursor:pointer;color:var(--muted)}
+code{background:var(--soft);padding:1px 5px;border-radius:4px;font-size:12px}
+@media (max-width:640px){ .tl-name{width:92px;font-size:12px} header{padding-top:10px} }
+</style>
+</head>
+<body>
+<header><h1 id="title"></h1><div id="updated"></div></header>
+<div id="banners"></div>
+<nav id="tabs" role="tablist"></nav>
+<div class="wrap" id="view"></div>
+<script>
+"use strict";
+const DATA = __DATA__;
+const MODE = "__MODE__";
+const WD = ["日","月","火","水","木","金","土"];
+const DAY = 86400000;
+const dn = s => { const [y,m,d] = s.split("-").map(Number); return Date.UTC(y,m-1,d)/DAY; };
+const dt = n => new Date(n*DAY);
+const md = n => (dt(n).getUTCMonth()+1) + "/" + dt(n).getUTCDate();
+const wdOf = n => dt(n).getUTCDay();
+const label = n => md(n) + "(" + WD[wdOf(n)] + ")";
+const TODAY = dn(DATA.today);
+const PROPS = Object.fromEntries(DATA.properties.map(p => [p.id, p]));
+
+function el(tag, attrs, ...kids){
+  const e = document.createElement(tag);
+  for (const [k,v] of Object.entries(attrs || {})){
+    if (v === false || v == null) continue;
+    if (k === "class") e.className = v;
+    else if (k === "style") e.style.cssText = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()){
+    if (kid == null || kid === false) continue;
+    e.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return e;
+}
+function textOn(hex){
+  const n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+  return (0.299*r + 0.587*g + 0.114*b) > 165 ? "#1f2328" : "#ffffff";
+}
+function store(key, val){
+  try { if (val === undefined) return localStorage.getItem(key); localStorage.setItem(key, val); } catch (e) { return null; }
+}
+function relLabel(n){
+  const d = n - TODAY;
+  return d === 0 ? "今日" : d === 1 ? "明日" : d === -1 ? "昨日" : d > 0 ? d + "日後" : -d + "日前";
+}
+function absUrl(rel){ return new URL(rel, location.href).href; }
+function fmtJst(iso){
+  try {
+    return new Intl.DateTimeFormat("ja-JP", {timeZone:"Asia/Tokyo", month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit"}).format(new Date(iso));
+  } catch (e) { return iso; }
+}
+function who(c){ return c.shifts.map(s => s.staff); }
+function timeText(s){ return s.start && s.end ? s.start + "–" + s.end : ""; }
+
+/* ---------- ヘッダー・お知らせ ---------- */
+document.getElementById("title").textContent = DATA.title + (MODE === "staff" ? "(清掃)" : "");
+document.getElementById("updated").textContent = "最終更新 " + fmtJst(DATA.generated);
+(function banners(){
+  const box = document.getElementById("banners");
+  const add = (cls, msg) => box.append(el("div", {class:"banner " + cls}, msg));
+  if (MODE === "owner" && DATA.links.demo) add("warn", "これはデモデータです。実際の予約ではありません。");
+  const ageMin = (Date.now() - new Date(DATA.generated).getTime()) / 60000;
+  if (ageMin > 90) add("warn", "データが " + Math.round(ageMin / 60) + " 時間以上更新されていません。自動更新が止まっている可能性があります。");
+  if (MODE === "owner"){
+    const bad = DATA.feeds.filter(f => f.status !== "ok");
+    if (bad.some(f => f.status === "failed")) add("err", "取得できていないカレンダーがあります(「設定・状態」タブを確認してください)。");
+    else if (bad.length) add("warn", "一部のカレンダーを取得できず、前回成功したデータを表示しています。");
+    if (DATA.warnings.length) add("warn", "確認が必要な項目が " + DATA.warnings.length + " 件あります(「設定・状態」タブ)。");
+  }
+})();
+
+/* ---------- タイムライン ---------- */
+let CW = 32;
+const tl = { start: TODAY - 2, span: window.innerWidth < 700 ? 14 : 28, detail: null };
+
+function renderTimeline(root){
+  // 画面の幅に余裕があるときは、日付の幅を広げて横いっぱいに使う
+  const avail = Math.max(document.getElementById("view").clientWidth - 32, 300) - 112 - 4;
+  CW = Math.min(64, Math.max(30, Math.floor(avail / tl.span)));
+  const days = Array.from({length: tl.span}, (_, i) => tl.start + i);
+  const detail = el("div", {class:"detail"}, el("span", {class:"muted"}, "予約の帯や、清掃のマークをタップすると詳細が出ます。"));
+  tl.detail = detail;
+
+  const toolbar = el("div", {class:"toolbar"},
+    el("button", {onclick: () => { tl.start -= 7; redraw(); }}, "◀ 1週間前"),
+    el("button", {onclick: () => { tl.start = TODAY - 2; redraw(); }}, "今日"),
+    el("button", {onclick: () => { tl.start += 7; redraw(); }}, "1週間後 ▶"),
+    el("span", {class:"spacer"}),
+    el("select", {onchange: e => { tl.span = Number(e.target.value); redraw(); }},
+      [14, 28, 42].map(n => el("option", {value:n, selected: n === tl.span}, n + "日間"))));
+
+  const head = el("div", {class:"tl-row tl-head"}, el("div", {class:"tl-name"}, "物件"),
+    days.map((d, i) => el("div", {class:"dh" + (wdOf(d) === 6 ? " sat" : wdOf(d) === 0 ? " sun" : "") + (d === TODAY ? " today" : ""), style:`width:${CW}px`},
+      el("b", {}, (i === 0 || dt(d).getUTCDate() === 1) ? md(d) : dt(d).getUTCDate()), WD[wdOf(d)])));
+
+  const end = tl.start + tl.span;
+  const rows = DATA.properties.map(p => {
+    const track = el("div", {class:"days", style:`width:${CW * tl.span}px`},
+      days.map(d => el("div", {class:"cell" + (wdOf(d) === 6 ? " sat" : wdOf(d) === 0 ? " sun" : "") + (d === TODAY ? " today" : ""), style:`width:${CW}px`})));
+
+    for (const b of (DATA.blocks[p.id] || [])){
+      const s = dn(b.s), e = dn(b.e);
+      if (e <= tl.start || s >= end) continue;
+      const left = Math.max(s - tl.start, 0) * CW, right = Math.min(e - tl.start, tl.span) * CW;
+      track.append(el("div", {class:"blk", title:"ブロック(予約ではありません)", style:`left:${left}px;width:${right - left}px`,
+        onclick: () => showDetail(el("div", {}, el("b", {}, p.name), " ブロック ", label(s), " – ", label(e - 1), el("div", {class:"muted"}, "予約ではなく、貸出停止などで埋まっている期間です。")))}));
+    }
+    for (const r of (DATA.reservations[p.id] || [])){
+      const s = dn(r.s), e = dn(r.e);
+      if (e < tl.start || s >= end) continue;
+      const cutL = s < tl.start, cutR = e > end;
+      const left = cutL ? 0 : (s - tl.start + 0.5) * CW;
+      const right = cutR ? tl.span * CW : (e - tl.start + 0.5) * CW;
+      if (right <= left) continue;
+      const nights = e - s;
+      const via = r.src.map(x => x === "airbnb" ? "A" : "B").join("·");
+      track.append(el("div", {class:"bar" + (cutL ? " cut-l" : "") + (cutR ? " cut-r" : ""),
+        style:`left:${left}px;width:${right - left}px;background:${p.color};color:${textOn(p.color)}`,
+        title:`${p.name} ${label(s)}〜${label(e)}`,
+        onclick: () => showDetail(el("div", {}, el("b", {}, p.name), " ", label(s), " チェックイン → ", label(e), " チェックアウト(", nights, "泊)",
+          el("div", {class:"muted"}, "経由: " + r.src.map(x => x === "airbnb" ? "Airbnb" : "Booking.com").join("・"))))},
+        nights + "泊 " + via));
+    }
+    for (const c of DATA.cleanings.filter(c => c.p === p.id)){
+      const d = dn(c.d);
+      if (d < tl.start || d >= end) continue;
+      const assigned = c.shifts.length > 0;
+      track.append(el("div", {class:"cm " + (assigned ? "ok" : "todo") + (c.extra ? " extra" : "") + (c.same ? " same" : ""),
+        style:`left:${(d - tl.start) * CW + (CW - 19) / 2}px`,
+        title:`清掃 ${label(d)} ` + (assigned ? who(c).join("・") : "未割当"),
+        onclick: () => showDetail(cleaningDetail(c))}, assigned ? [...who(c)[0]][0] : "清"));
+    }
+    return el("div", {class:"tl-row"}, el("div", {class:"tl-name", title:p.name}, el("i", {style:`background:${p.color}`}), p.name), track);
+  });
+
+  const legend = el("div", {class:"legend"},
+    el("span", {}, "帯 = 宿泊(A: Airbnb / B: Booking.com)"),
+    el("span", {}, el("span", {class:"cm ok"}, "田"), " 清掃・担当決定"),
+    el("span", {}, el("span", {class:"cm todo"}, "清"), " 清掃・未割当"),
+    el("span", {}, el("span", {class:"cm todo same"}, "清"), " 当日チェックインあり"),
+    el("span", {}, "斜線 = ブロック"));
+
+  root.append(toolbar, el("div", {class:"tl"}, el("div", {style:`width:${112 + CW * tl.span}px`}, head, el("div", {class:"tl-body"}, rows))), legend, detail);
+  function redraw(){ root.textContent = ""; renderTimeline(root); }
+}
+function showDetail(node){ tl.detail.textContent = ""; tl.detail.append(node); }
+function cleaningDetail(c){
+  const p = PROPS[c.p], d = dn(c.d);
+  return el("div", {}, el("b", {}, "清掃 " + p.name), " " + label(d),
+    c.same ? el("span", {class:"badge same"}, "当日チェックインあり") : null,
+    c.extra ? el("span", {class:"badge extra"}, "予約外の清掃") : null,
+    el("div", {}, c.shifts.length ? c.shifts.map(s => el("span", {class:"who"}, s.staff + (timeText(s) ? " " + timeText(s) : ""))) : el("span", {class:"badge todo", style:"margin-left:0"}, "未割当")),
+    el("div", {class:"muted"}, c.next ? "次の予約: " + label(dn(c.next)) : "次の予約: なし"),
+    c.shifts.some(s => s.note) ? el("div", {class:"muted"}, c.shifts.filter(s => s.note).map(s => s.note).join(" / ")) : null);
+}
+
+/* ---------- 清掃一覧 ---------- */
+const cl = { range: 30, onlyTodo: false, showTodo: false, staff: "" };
+
+function renderCleanings(root){
+  const staffMode = MODE === "staff";
+  let items = DATA.cleanings.filter(c => dn(c.d) >= TODAY - 1 && dn(c.d) <= TODAY + cl.range);
+
+  if (staffMode){
+    const q = new URLSearchParams(location.search).get("staff");
+    if (!cl.staff) cl.staff = q || store("staff") || "";
+    if (cl.staff && !DATA.staff_names.includes(cl.staff)) cl.staff = "";
+    items = items.filter(c => cl.staff ? c.shifts.some(s => s.staff === cl.staff) : (c.shifts.length > 0 || cl.showTodo));
+  } else if (cl.onlyTodo){
+    items = items.filter(c => c.shifts.length === 0);
+  }
+
+  const toolbar = el("div", {class:"toolbar"},
+    staffMode ? el("select", {onchange: e => { cl.staff = e.target.value; store("staff", cl.staff); redraw(); }},
+      el("option", {value:""}, "全員"), DATA.staff_names.map(n => el("option", {value:n, selected: n === cl.staff}, n))) : null,
+    el("select", {onchange: e => { cl.range = Number(e.target.value); redraw(); }},
+      [14, 30, 60].map(n => el("option", {value:n, selected: n === cl.range}, "今後" + n + "日"))),
+    staffMode
+      ? (cl.staff ? null : el("label", {}, el("input", {type:"checkbox", checked: cl.showTodo, onchange: e => { cl.showTodo = e.target.checked; redraw(); }}), "担当未定も表示"))
+      : el("label", {}, el("input", {type:"checkbox", checked: cl.onlyTodo, onchange: e => { cl.onlyTodo = e.target.checked; redraw(); }}), "未割当だけ表示"));
+  root.append(toolbar);
+
+  if (!items.length){
+    root.append(el("div", {class:"empty"}, "該当する清掃はありません。"));
+    return;
+  }
+  const groups = new Map();
+  for (const c of items){ if (!groups.has(c.d)) groups.set(c.d, []); groups.get(c.d).push(c); }
+  for (const [d, list] of groups){
+    const n = dn(d), w = wdOf(n);
+    root.append(el("div", {class:"day-group"},
+      el("div", {class:"day-title" + (w === 6 ? " sat" : w === 0 ? " sun" : "")}, label(n), el("span", {class:"rel"}, relLabel(n))),
+      list.map(c => {
+        const p = PROPS[c.p];
+        const shifts = cl.staff ? c.shifts.filter(s => s.staff === cl.staff) : c.shifts;
+        return el("div", {class:"item"}, el("div", {class:"dot", style:`background:${p.color}`}),
+          el("div", {class:"main"},
+            el("div", {}, el("span", {class:"name"}, p.name),
+              c.shifts.length === 0 ? el("span", {class:"badge todo"}, "未割当") : null,
+              c.same ? el("span", {class:"badge same"}, "当日チェックインあり") : null,
+              c.extra ? el("span", {class:"badge extra"}, "予約外の清掃") : null),
+            shifts.length ? el("div", {}, shifts.map(s => el("span", {class:"who"}, s.staff + (timeText(s) ? " " + timeText(s) : "")))) : null,
+            el("div", {class:"sub"}, c.next ? "次の予約: " + label(dn(c.next)) : "次の予約: なし",
+              shifts.some(s => s.note) ? " ・ " + shifts.filter(s => s.note).map(s => s.note).join(" / ") : "")));
+      })));
+  }
+  function redraw(){ root.textContent = ""; renderCleanings(root); }
+}
+
+/* ---------- 設定・状態(オーナー用) ---------- */
+function copyButton(text){
+  const b = el("button", {class:"copy"}, "コピー");
+  b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(text); b.textContent = "コピーしました"; }
+    catch (e) { window.prompt("URLをコピーしてください", text); }
+    setTimeout(() => { b.textContent = "コピー"; }, 1800);
+  });
+  return b;
+}
+function urlRow(name, rel){
+  const url = absUrl(rel);
+  return el("tr", {}, el("td", {}, name), el("td", {class:"url"}, url), el("td", {}, copyButton(url)));
+}
+function renderSettings(root){
+  const L = DATA.links;
+  const staffBase = "../" + L.staff_dir + "/";
+  root.append(
+    el("h2", {}, "Googleカレンダーに登録するURL"),
+    el("div", {class:"note"}, "Googleカレンダー →「他のカレンダー」の「+」→「URLで追加」に貼り付けます。登録したカレンダーの更新は、Google側の都合で数時間〜1日ほど遅れることがあります。最新の状況はこのページで確認してください。"),
+    el("table", {class:"t"}, el("tr", {}, el("th", {}, "名前"), el("th", {}, "URL"), el("th", {})),
+      urlRow("予約(全物件)", L.reservations), urlRow("清掃(全物件)", L.cleaning)),
+    el("details", {}, el("summary", {}, "物件ごとの予約カレンダー(色を物件別に分けたいとき)"),
+      el("table", {class:"t", style:"margin-top:6px"}, L.props.map(p => urlRow("予約 " + p.name, p.file)))),
+    el("h2", {}, "清掃スタッフに共有するURL"),
+    el("table", {class:"t"}, el("tr", {}, el("th", {}, "名前"), el("th", {}, "URL"), el("th", {})),
+      urlRow("清掃ページ(全員共通)", staffBase),
+      L.staff_files.map(s => urlRow("カレンダー: " + s.name, staffBase + s.file))),
+    el("div", {class:"note"}, "スタッフ別のカレンダーは、shifts.csv に名前が載った人の分だけ作られます。URLを知っている人は誰でも見られるので、共有する相手を限ってください。"),
+    el("h2", {}, "カレンダーの取得状況"),
+    el("table", {class:"t"}, el("tr", {}, el("th", {}, "物件"), el("th", {}, "サイト"), el("th", {}, "状態"), el("th", {}, "件数"), el("th", {}, "最後に成功")),
+      DATA.feeds.map(f => el("tr", {}, el("td", {}, (PROPS[f.p] || {name: f.p}).name), el("td", {}, f.src === "airbnb" ? "Airbnb" : "Booking.com"),
+        el("td", {class:"st-" + f.status}, f.status === "ok" ? "取得OK" : f.status === "stale" ? "失敗(前回データを表示)" : "未取得"),
+        el("td", {}, f.events), el("td", {}, f.last_ok ? fmtJst(f.last_ok) : "—")))),
+    DATA.warnings.length ? [el("h2", {}, "確認が必要な項目"), el("table", {class:"t"}, DATA.warnings.map(w => el("tr", {}, el("td", {}, w))))] : null,
+    el("h2", {}, "メモ"),
+    el("div", {class:"note"}, "清掃日はチェックアウト日に自動で表示されます。担当者は shifts.csv に1行ずつ追加します(GitHubのスマホ画面からも編集できます)。保存すると、1〜2分で反映されます。Booking.comのiCalは予約とブロックを区別できないため、すべて予約として表示します。"));
+}
+
+/* ---------- 画面の切り替え ---------- */
+const view = document.getElementById("view");
+const tabsEl = document.getElementById("tabs");
+const TABS = MODE === "owner"
+  ? [["timeline", "タイムライン", renderTimeline], ["cleaning", "清掃", renderCleanings], ["settings", "設定・状態", renderSettings]]
+  : [["cleaning", "清掃", renderCleanings]];
+
+function show(id){
+  const t = TABS.find(x => x[0] === id) || TABS[0];
+  view.textContent = "";
+  t[2](view);
+  tabsEl.textContent = "";
+  if (TABS.length > 1){
+    for (const [tid, name] of TABS){
+      tabsEl.append(el("button", {role:"tab", "aria-selected": String(tid === t[0]), onclick: () => { location.hash = tid; show(tid); }}, name));
+    }
+  } else {
+    tabsEl.style.display = "none";
+  }
+}
+show(location.hash.replace("#", ""));
+
+// 表示したまま放置されても最新になるよう、10分ごとに再読み込みする
+setInterval(() => { if (!document.hidden) location.reload(); }, 10 * 60 * 1000);
+</script>
+</body>
+</html>

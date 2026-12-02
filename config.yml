@@ -1,0 +1,14 @@
+# 物件の設定。id は半角英数字とハイフン(ICAL_FEEDS の物件IDと一致させる)。
+# name は画面に出る名前、color は物件ごとの色です。
+title: 民泊カレンダー
+properties:
+  - {id: mizuzenji-2f, name: 水前寺2F, color: "#e4572e"}
+  - {id: p02, name: 物件02, color: "#2e86ab"}
+  - {id: p03, name: 物件03, color: "#59a14f"}
+  - {id: p04, name: 物件04, color: "#b07aa1"}
+  - {id: p05, name: 物件05, color: "#f28e2b"}
+  - {id: p06, name: 物件06, color: "#4e79a7"}
+  - {id: p07, name: 物件07, color: "#76b7b2"}
+  - {id: p08, name: 物件08, color: "#d4a017"}
+  - {id: p09, name: 物件09, color: "#9c755f"}
+  - {id: p10, name: 物件10, color: "#e15759"}
