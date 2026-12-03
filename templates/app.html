@@ -105,6 +105,10 @@ button.copy{background:var(--card);color:var(--fg);border:1px solid var(--line);
 .note{color:var(--muted);font-size:12.5px;margin:6px 2px}
 details{margin-top:6px} summary{cursor:pointer;color:var(--muted)}
 code{background:var(--soft);padding:1px 5px;border-radius:4px;font-size:12px}
+.shot-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:6px 0 14px}
+.shot-grid h3{font-size:14px;margin:0 0 4px}
+.shot .item{padding:7px 10px;margin-top:5px}
+.shot-empty{color:var(--muted);padding:6px 2px}
 @media (max-width:640px){ .tl-name{width:92px;font-size:12px} header{padding-top:10px} }
 </style>
 </head>
@@ -186,10 +190,10 @@ const tl = { start: TODAY - 2, span: window.innerWidth < 700 ? 14 : 28, detail: 
 function renderTimeline(root){
   // 画面の幅に余裕があるときは、日付の幅を広げて横いっぱいに使う
   const avail = Math.max(document.getElementById("view").clientWidth - 32, 300) - 112 - 4;
-  CW = Math.min(64, Math.max(30, Math.floor(avail / tl.span)));
+  CW = Math.min(tl.shot ? 80 : 64, Math.max(30, Math.floor(avail / tl.span)));
   const days = Array.from({length: tl.span}, (_, i) => tl.start + i);
   const detail = el("div", {class:"detail"}, el("span", {class:"muted"}, "予約の帯や、清掃のマークをタップすると詳細が出ます。"));
-  tl.detail = detail;
+  tl.detail = tl.shot ? null : detail;
 
   const toolbar = el("div", {class:"toolbar"},
     el("button", {onclick: () => { tl.start -= 7; redraw(); }}, "◀ 1週間前"),
@@ -250,10 +254,10 @@ function renderTimeline(root){
     el("span", {}, el("span", {class:"cm todo same"}, "清"), " 当日チェックインあり"),
     el("span", {}, "斜線 = ブロック"));
 
-  root.append(toolbar, el("div", {class:"tl"}, el("div", {style:`width:${112 + CW * tl.span}px`}, head, el("div", {class:"tl-body"}, rows))), legend, detail);
+  root.append(...(tl.shot ? [] : [toolbar]), el("div", {class:"tl"}, el("div", {style:`width:${112 + CW * tl.span}px`}, head, el("div", {class:"tl-body"}, rows))), legend, ...(tl.shot ? [] : [detail]));
   function redraw(){ root.textContent = ""; renderTimeline(root); }
 }
-function showDetail(node){ tl.detail.textContent = ""; tl.detail.append(node); }
+function showDetail(node){ if (!tl.detail) return; tl.detail.textContent = ""; tl.detail.append(node); }
 function cleaningDetail(c){
   const p = PROPS[c.p], d = dn(c.d);
   return el("div", {}, el("b", {}, "清掃 " + p.name), " " + label(d),
@@ -345,7 +349,7 @@ function renderSettings(root){
     el("table", {class:"t"}, el("tr", {}, el("th", {}, "名前"), el("th", {}, "URL"), el("th", {})),
       urlRow("清掃ページ(全員共通)", staffBase),
       L.staff_files.map(s => urlRow("カレンダー: " + s.name, staffBase + s.file))),
-    el("div", {class:"note"}, "スタッフ別のカレンダーは、shifts.csv に名前が載った人の分だけ作られます。URLを知っている人は誰でも見られるので、共有する相手を限ってください。"),
+    el("div", {class:"note"}, "スタッフ別のカレンダーは、シフトに名前が載った人の分だけ作られます。URLを知っている人は誰でも見られるので、共有する相手を限ってください。"),
     el("h2", {}, "カレンダーの取得状況"),
     el("table", {class:"t"}, el("tr", {}, el("th", {}, "物件"), el("th", {}, "サイト"), el("th", {}, "状態"), el("th", {}, "件数"), el("th", {}, "最後に成功")),
       DATA.feeds.map(f => el("tr", {}, el("td", {}, (PROPS[f.p] || {name: f.p}).name), el("td", {}, f.src === "airbnb" ? "Airbnb" : "Booking.com"),
@@ -353,7 +357,41 @@ function renderSettings(root){
         el("td", {}, f.events), el("td", {}, f.last_ok ? fmtJst(f.last_ok) : "—")))),
     DATA.warnings.length ? [el("h2", {}, "確認が必要な項目"), el("table", {class:"t"}, DATA.warnings.map(w => el("tr", {}, el("td", {}, w))))] : null,
     el("h2", {}, "メモ"),
-    el("div", {class:"note"}, "清掃日はチェックアウト日に自動で表示されます。担当者は shifts.csv に1行ずつ追加します(GitHubのスマホ画面からも編集できます)。保存すると、1〜2分で反映されます。Booking.comのiCalは予約とブロックを区別できないため、すべて予約として表示します。"));
+    el("div", {class:"note"}, "清掃日はチェックアウト日に自動で表示されます。",
+      DATA.shifts_source === "discord"
+        ? "担当者は、Discordの専用チャンネルに「12/5 物件名 ニックネーム」と書き込みます。次の自動更新(初期設定では20分おき)で反映されます。読み取れた書き込みには ✅、読み取れなかった書き込みには ❓ が付きます。"
+        : DATA.shifts_source === "sheet"
+        ? "担当者はGoogleスプレッドシートに入力します。保存すると、次の自動更新(初期設定では20分おき)で反映されます。"
+        : "担当者は shifts.csv に1行ずつ追加します。保存すると、1〜2分で反映されます。",
+      "Booking.comのiCalは予約とブロックを区別できないため、すべて予約として表示します。"));
+}
+
+/* ---------- 朝のカレンダー画像(#shot)。Discordへ送る画像の元になる画面 ---------- */
+const SHOT = MODE === "owner" && location.hash === "#shot";
+function renderShot(root){
+  tabsEl.style.display = "none";
+  document.body.classList.add("shot");
+  document.getElementById("title").textContent = DATA.title + "  " + label(TODAY) + " の朝のカレンダー";
+  const itemEl = c => {
+    const p = PROPS[c.p];
+    return el("div", {class:"item"}, el("div", {class:"dot", style:`background:${p.color}`}),
+      el("div", {class:"main"},
+        el("div", {}, el("span", {class:"name"}, p.name),
+          c.shifts.length ? null : el("span", {class:"badge todo"}, "未割当"),
+          c.same ? el("span", {class:"badge same"}, "当日チェックインあり") : null,
+          c.extra ? el("span", {class:"badge extra"}, "予約外") : null),
+        c.shifts.length ? el("div", {}, c.shifts.map(s => el("span", {class:"who"}, s.staff + (timeText(s) ? " " + timeText(s) : "")))) : null));
+  };
+  const col = (name, n) => {
+    const list = DATA.cleanings.filter(c => dn(c.d) === n);
+    const kids = list.slice(0, 8).map(itemEl);
+    if (list.length > 8) kids.push(el("div", {class:"shot-empty"}, "ほか " + (list.length - 8) + " 件"));
+    if (!list.length) kids.push(el("div", {class:"shot-empty"}, "清掃の予定はありません"));
+    return el("div", {}, el("h3", {}, name + " " + label(n) + " の清掃(" + list.length + "件)"), kids);
+  };
+  root.append(el("div", {class:"shot-grid"}, col("今日", TODAY), col("明日", TODAY + 1)));
+  tl.start = TODAY; tl.span = 14; tl.shot = true;
+  renderTimeline(root);
 }
 
 /* ---------- 画面の切り替え ---------- */
@@ -364,6 +402,7 @@ const TABS = MODE === "owner"
   : [["cleaning", "清掃", renderCleanings]];
 
 function show(id){
+  if (SHOT){ view.textContent = ""; renderShot(view); return; }
   const t = TABS.find(x => x[0] === id) || TABS[0];
   view.textContent = "";
   t[2](view);
@@ -379,7 +418,7 @@ function show(id){
 show(location.hash.replace("#", ""));
 
 // 表示したまま放置されても最新になるよう、10分ごとに再読み込みする
-setInterval(() => { if (!document.hidden) location.reload(); }, 10 * 60 * 1000);
+if (!SHOT) setInterval(() => { if (!document.hidden) location.reload(); }, 10 * 60 * 1000);
 </script>
 </body>
 </html>
