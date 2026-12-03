@@ -157,6 +157,7 @@ class Shift:
     start: str
     end: str
     note: str
+    until: date | None = None   # 期間指定(「全部」)のとき、期間の最後の日。day〜until の清掃すべてが対象
 
 
 @dataclass
@@ -195,6 +196,7 @@ HEADERS = {
     "start": "start", "開始": "start", "開始時刻": "start",
     "end": "end", "終了": "end", "終了時刻": "end",
     "note": "note", "メモ": "note", "備考": "note",
+    "until": "until", "終了日": "until", "まで": "until", "期間の終わり": "until",
 }
 
 
@@ -259,7 +261,13 @@ def parse_shifts(text: str, props: list[dict], warnings: list[str], label: str =
             st = en = ""
         if not st or not en:
             st = en = ""  # 片方だけなら終日にする
-        shifts.append(Shift(day, pid, d["staff"], st, en, d.get("note", "")))
+        until = None
+        if d.get("until"):
+            until = parse_day(d["until"])
+            if not until or until < day:
+                warnings.append(f"{label} {n}行目: 期間の終わり「{d['until']}」を読み取れません。この行は、その日だけの予定として扱います")
+                until = None
+        shifts.append(Shift(day, pid, d["staff"], st, en, d.get("note", ""), until))
     return shifts
 
 
@@ -287,6 +295,10 @@ def load_shift_text(url: str, state_dir: Path, warnings: list[str], fetcher=None
         return ""
 
 
+DISCORD_STAT: dict = {}
+COMMANDS: list[str] = []   # 「カレンダー」と書き込まれ、まだ画像を投稿していない書き込みのID
+
+
 def load_discord_text(token: str, channel: str, props: list[dict], today: date, state_dir: Path, warnings: list[str]) -> str:
     """Discordの専用チャンネルからシフトを読む。失敗したら前回の内容を使う。"""
     import discord_shifts as ds
@@ -295,9 +307,18 @@ def load_discord_text(token: str, channel: str, props: list[dict], today: date, 
     cache.mkdir(parents=True, exist_ok=True)
     path = cache / "discord_shifts.csv"
     try:
-        text, todo = ds.read_shifts(token, channel, props, today, warnings)
+        text, todo, commands = ds.read_shifts(token, channel, props, today, warnings)
         path.write_text(text, encoding="utf-8")
-        ds.acknowledge(token, channel, todo)
+        n_shift = max(0, len(text.strip().splitlines()) - 1)
+        print(f"Discord: 書き込み{len(todo)}件を読み、シフト{n_shift}件を取得しました")
+        COMMANDS[:] = commands
+        DISCORD_STAT.update(ok=True, messages=len(todo), shifts=n_shift,
+                            ok_marked=sum(1 for _, w, _ in todo if w == ds.OK), ng_marked=sum(1 for _, w, _ in todo if w == ds.NG))
+        if not todo:
+            warnings.append("Discordのチャンネルに、人の書き込みが見つかりません(チャンネルIDが、書き込んだチャンネルのものか確認してください)")
+        problem = ds.acknowledge(token, channel, todo)
+        if problem:
+            warnings.append(f"Discordの書き込みに ✅/❓ を付けられません({problem})")
         return text
     except Exception as e:  # noqa: BLE001
         reason = str(e)[:120]  # トークンは含まれない
@@ -310,7 +331,8 @@ def load_discord_text(token: str, channel: str, props: list[dict], today: date, 
 
 def attach_shifts(cleanings: list[Cleaning], shifts: list[Shift], reservations: dict[str, list[Span]]) -> list[Cleaning]:
     index = {(c.prop, c.day): c for c in cleanings}
-    for s in shifts:
+    ranged = [s for s in shifts if s.until]
+    for s in (s for s in shifts if not s.until):
         c = index.get((s.prop, s.day))
         if c is None:  # 予約と関係のない清掃(大掃除など)
             later = [r.start for r in reservations.get(s.prop, []) if r.start >= s.day]
@@ -318,6 +340,15 @@ def attach_shifts(cleanings: list[Cleaning], shifts: list[Shift], reservations: 
             index[(s.prop, s.day)] = c
             cleanings.append(c)
         c.shifts.append(s)
+    # 期間指定(「全部」): 個別のシフトがない清掃にだけ付ける。先に並んだものが優先(複数の担当者は、まとめて付ける)
+    groups: dict[tuple, list[Shift]] = {}
+    for s in ranged:
+        groups.setdefault((s.prop, s.day, s.until, s.start, s.end), []).append(s)
+    for grp in groups.values():
+        s0 = grp[0]
+        for c in cleanings:
+            if c.prop == s0.prop and s0.day <= c.day <= s0.until and not c.shifts and not c.extra:
+                c.shifts.extend(Shift(c.day, x.prop, x.staff, x.start, x.end, x.note) for x in grp)
     return sorted(cleanings, key=lambda c: (c.day, c.prop))
 
 
@@ -578,6 +609,13 @@ def build(args) -> int:
     lo, hi = today - timedelta(days=60), today + timedelta(days=365)
     cleanings = [c for c in cleanings if lo <= c.day <= hi]
 
+    if args.requests:  # 画像の投稿を求める書き込みがあれば、IDを書き出す(なければファイルを作らない)
+        rp = Path(args.requests)
+        if COMMANDS and not args.demo:
+            rp.write_text(json.dumps({"ids": COMMANDS}), encoding="utf-8")
+        elif rp.exists():
+            rp.unlink()
+
     if args.summary:
         def srow(c: Cleaning) -> dict:
             return {"p": pname[c.prop], "staff": [x.staff for x in c.shifts], "same": c.same_day}
@@ -661,6 +699,7 @@ def build(args) -> int:
     owner_data["feeds"] = feed_status
     owner_data["warnings"] = warnings
     owner_data["shifts_source"] = shifts_source
+    owner_data["discord"] = dict(DISCORD_STAT) if shifts_source == "discord" else None
     owner_data["links"] = {"reservations": "reservations.ics", "cleaning": "cleaning.ics", "props": prop_files,
                            "staff_dir": staff_dir, "staff_files": staff_files, "demo": bool(args.demo)}
 
@@ -690,6 +729,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", default="site")
     ap.add_argument("--demo", action="store_true", help="デモデータで生成する")
     ap.add_argument("--now", help="テスト用: 現在日時を固定(ISO形式)")
+    ap.add_argument("--requests", help="Discordで「カレンダー」と書き込まれたときの、書き込みIDの書き出し先(画像の投稿用)")
     ap.add_argument("--summary", help="今日・明日の清掃の要約をJSONで書き出す先(Discord投稿用。公開サイトには含めない)")
     return build(ap.parse_args(argv))
 
