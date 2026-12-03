@@ -239,6 +239,7 @@ function renderTimeline(root){
       const d = dn(c.d);
       if (d < tl.start || d >= end) continue;
       const assigned = c.shifts.length > 0;
+      if (!assigned) continue;  // 担当が決まっていない清掃には、マークを出さない
       track.append(el("div", {class:"cm " + (assigned ? "ok" : "todo") + (c.extra ? " extra" : ""),
         style:`left:${(d - tl.start) * CW + (CW - 19) / 2}px`,
         title:`清掃 ${label(d)} ` + (assigned ? who(c).join("・") : "担当なし"),
@@ -249,8 +250,7 @@ function renderTimeline(root){
 
   const legend = el("div", {class:"legend"},
     el("span", {}, "帯 = 宿泊(A: Airbnb / B: Booking.com)"),
-    el("span", {}, el("span", {class:"cm ok"}, "田"), " 清掃・担当決定"),
-    el("span", {}, el("span", {class:"cm todo"}, "清"), " 清掃・担当なし"),
+    el("span", {}, el("span", {class:"cm ok"}, "田"), " 清掃(担当者の頭文字)"),
     el("span", {}, "斜線 = ブロック"));
 
   root.append(...(tl.shot ? [] : [toolbar]), el("div", {class:"tl"}, el("div", {style:`width:${112 + CW * tl.span}px`}, head, el("div", {class:"tl-body"}, rows))), legend, ...(tl.shot ? [] : [detail]));
