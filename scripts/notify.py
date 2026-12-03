@@ -121,6 +121,7 @@ def main(argv=None) -> int:
     ap.add_argument("--summary", required=True, help="build.py --summary で作ったJSON")
     ap.add_argument("--out", default="shot.png", help="画像の保存先")
     ap.add_argument("--dry-run", action="store_true", help="投稿せず、画像だけ作る")
+    ap.add_argument("--requests", help="build.py --requests で書き出したJSON。指定すると、投稿のあとに、その書き込みへ 📷 を付ける")
     args = ap.parse_args(argv)
 
     pages = glob.glob(os.path.join(args.site, "o-*", "index.html"))
@@ -141,6 +142,14 @@ def main(argv=None) -> int:
         return 0
     post_to_discord(webhook, out.read_bytes(), build_message(summary))
     print("Discordに投稿しました")
+    if args.requests and Path(args.requests).exists():
+        token, channel = os.environ.get("DISCORD_BOT_TOKEN", "").strip(), os.environ.get("DISCORD_CHANNEL_ID", "").strip()
+        ids = json.loads(Path(args.requests).read_text(encoding="utf-8")).get("ids", [])
+        if token and channel and ids:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import discord_shifts as ds
+            ds.mark_done(token, channel, ids)
+            print(f"依頼の書き込み{len(ids)}件に 📷 を付けました")
     return 0
 
 
