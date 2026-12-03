@@ -67,7 +67,7 @@ nav button[aria-selected=true]{color:var(--fg);border-bottom-color:var(--fg);fon
 .cm{position:absolute;top:33px;width:19px;height:19px;border-radius:50%;display:flex;align-items:center;justify-content:center;
   font-size:11px;font-weight:700;cursor:pointer;border:2px solid transparent;line-height:1;background:var(--card)}
 .cm.ok{background:var(--ok);color:#fff}
-.cm.todo{border-color:var(--todo);color:var(--todo)}
+.cm.todo{border-color:var(--muted);color:var(--muted)}
 .cm.extra{border-style:dashed}
 .cm.same{box-shadow:0 0 0 2px #f59e0b}
 .legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin:10px 2px;color:var(--muted);font-size:12px;align-items:center}
@@ -239,9 +239,9 @@ function renderTimeline(root){
       const d = dn(c.d);
       if (d < tl.start || d >= end) continue;
       const assigned = c.shifts.length > 0;
-      track.append(el("div", {class:"cm " + (assigned ? "ok" : "todo") + (c.extra ? " extra" : "") + (c.same ? " same" : ""),
+      track.append(el("div", {class:"cm " + (assigned ? "ok" : "todo") + (c.extra ? " extra" : ""),
         style:`left:${(d - tl.start) * CW + (CW - 19) / 2}px`,
-        title:`清掃 ${label(d)} ` + (assigned ? who(c).join("・") : "未割当"),
+        title:`清掃 ${label(d)} ` + (assigned ? who(c).join("・") : "担当なし"),
         onclick: () => showDetail(cleaningDetail(c))}, assigned ? [...who(c)[0]][0] : "清"));
     }
     return el("div", {class:"tl-row"}, el("div", {class:"tl-name", title:p.name}, el("i", {style:`background:${p.color}`}), p.name), track);
@@ -250,8 +250,7 @@ function renderTimeline(root){
   const legend = el("div", {class:"legend"},
     el("span", {}, "帯 = 宿泊(A: Airbnb / B: Booking.com)"),
     el("span", {}, el("span", {class:"cm ok"}, "田"), " 清掃・担当決定"),
-    el("span", {}, el("span", {class:"cm todo"}, "清"), " 清掃・未割当"),
-    el("span", {}, el("span", {class:"cm todo same"}, "清"), " 当日チェックインあり"),
+    el("span", {}, el("span", {class:"cm todo"}, "清"), " 清掃・担当なし"),
     el("span", {}, "斜線 = ブロック"));
 
   root.append(...(tl.shot ? [] : [toolbar]), el("div", {class:"tl"}, el("div", {style:`width:${112 + CW * tl.span}px`}, head, el("div", {class:"tl-body"}, rows))), legend, ...(tl.shot ? [] : [detail]));
@@ -261,9 +260,8 @@ function showDetail(node){ if (!tl.detail) return; tl.detail.textContent = ""; t
 function cleaningDetail(c){
   const p = PROPS[c.p], d = dn(c.d);
   return el("div", {}, el("b", {}, "清掃 " + p.name), " " + label(d),
-    c.same ? el("span", {class:"badge same"}, "当日チェックインあり") : null,
     c.extra ? el("span", {class:"badge extra"}, "予約外の清掃") : null,
-    el("div", {}, c.shifts.length ? c.shifts.map(s => el("span", {class:"who"}, s.staff + (timeText(s) ? " " + timeText(s) : ""))) : el("span", {class:"badge todo", style:"margin-left:0"}, "未割当")),
+    el("div", {}, c.shifts.length ? c.shifts.map(s => el("span", {class:"who"}, s.staff + (timeText(s) ? " " + timeText(s) : ""))) : null),
     el("div", {class:"muted"}, c.next ? "次の予約: " + label(dn(c.next)) : "次の予約: なし"),
     c.shifts.some(s => s.note) ? el("div", {class:"muted"}, c.shifts.filter(s => s.note).map(s => s.note).join(" / ")) : null);
 }
@@ -310,8 +308,6 @@ function renderCleanings(root){
         return el("div", {class:"item"}, el("div", {class:"dot", style:`background:${p.color}`}),
           el("div", {class:"main"},
             el("div", {}, el("span", {class:"name"}, p.name),
-              c.shifts.length === 0 ? el("span", {class:"badge todo"}, "未割当") : null,
-              c.same ? el("span", {class:"badge same"}, "当日チェックインあり") : null,
               c.extra ? el("span", {class:"badge extra"}, "予約外の清掃") : null),
             shifts.length ? el("div", {}, shifts.map(s => el("span", {class:"who"}, s.staff + (timeText(s) ? " " + timeText(s) : "")))) : null,
             el("div", {class:"sub"}, c.next ? "次の予約: " + label(dn(c.next)) : "次の予約: なし",
@@ -355,6 +351,10 @@ function renderSettings(root){
       DATA.feeds.map(f => el("tr", {}, el("td", {}, (PROPS[f.p] || {name: f.p}).name), el("td", {}, f.src === "airbnb" ? "Airbnb" : "Booking.com"),
         el("td", {class:"st-" + f.status}, f.status === "ok" ? "取得OK" : f.status === "stale" ? "失敗(前回データを表示)" : "未取得"),
         el("td", {}, f.events), el("td", {}, f.last_ok ? fmtJst(f.last_ok) : "—")))),
+    DATA.discord !== undefined && DATA.shifts_source === "discord" ? [el("h2", {}, "Discordの読み取り結果"),
+      el("div", {class:"note"}, DATA.discord && DATA.discord.ok
+        ? "直近の更新で、書き込み " + DATA.discord.messages + "件を読み、シフト " + DATA.discord.shifts + "件を取得しました(読み取れた書き込み " + DATA.discord.ok_marked + "件、読み取れなかった書き込み " + DATA.discord.ng_marked + "件)。書き込みが0件のときは、チャンネルIDが違う可能性があります。"
+        : "直近の更新では、Discordを読めませんでした。下の「確認が必要な項目」を見てください。")] : null,
     DATA.warnings.length ? [el("h2", {}, "確認が必要な項目"), el("table", {class:"t"}, DATA.warnings.map(w => el("tr", {}, el("td", {}, w))))] : null,
     el("h2", {}, "メモ"),
     el("div", {class:"note"}, "清掃日はチェックアウト日に自動で表示されます。",
@@ -377,8 +377,6 @@ function renderShot(root){
     return el("div", {class:"item"}, el("div", {class:"dot", style:`background:${p.color}`}),
       el("div", {class:"main"},
         el("div", {}, el("span", {class:"name"}, p.name),
-          c.shifts.length ? null : el("span", {class:"badge todo"}, "未割当"),
-          c.same ? el("span", {class:"badge same"}, "当日チェックインあり") : null,
           c.extra ? el("span", {class:"badge extra"}, "予約外") : null),
         c.shifts.length ? el("div", {}, c.shifts.map(s => el("span", {class:"who"}, s.staff + (timeText(s) ? " " + timeText(s) : "")))) : null));
   };
