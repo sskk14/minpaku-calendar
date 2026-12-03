@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import io
 import json
 import os
 import re
@@ -24,6 +25,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 JST = timezone(timedelta(hours=9))
 ROOT = Path(__file__).resolve().parent.parent
@@ -176,7 +179,7 @@ def compute_cleanings(prop_id: str, reservations: list[Span]) -> list[Cleaning]:
 
 
 def parse_day(text: str) -> date | None:
-    m = re.match(r"^\s*(\d{4})[-/](\d{1,2})[-/](\d{1,2})\s*$", text or "")
+    m = re.match(r"^\s*(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?\s*$", text or "")
     if not m:
         return None
     try:
@@ -185,32 +188,124 @@ def parse_day(text: str) -> date | None:
         return None
 
 
-def load_shifts(path: Path, props: list[dict], warnings: list[str]) -> list[Shift]:
-    if not path.exists():
-        return []
+HEADERS = {
+    "date": "date", "日付": "date", "日": "date",
+    "property": "property", "物件": "property", "物件名": "property",
+    "staff": "staff", "担当": "staff", "担当者": "staff",
+    "start": "start", "開始": "start", "開始時刻": "start",
+    "end": "end", "終了": "end", "終了時刻": "end",
+    "note": "note", "メモ": "note", "備考": "note",
+}
+
+
+def normalize_time(text: str) -> str | None:
+    """「10:30」「10:30:00」「午後1:30:00」「1:30 PM」を「HH:MM」にそろえる。空欄は ""、読めなければ None。"""
+    t = (text or "").strip()
+    if not t:
+        return ""
+    m = re.search(r"(\d{1,2})[:：](\d{2})(?:[:：]\d{2})?", t)
+    if not m:
+        return None
+    h, mi = int(m.group(1)), int(m.group(2))
+    if re.search(r"午後|PM|pm|p\.m", t) and h < 12:
+        h += 12
+    if re.search(r"午前|AM|am|a\.m", t) and h == 12:
+        h = 0
+    if h > 23 or mi > 59:
+        return None
+    return f"{h:02d}:{mi:02d}"
+
+
+def parse_shifts(text: str, props: list[dict], warnings: list[str], label: str = "shifts.csv") -> list[Shift]:
+    """CSVの文章からシフトを読む。1行目は見出し(date/日付、property/物件、staff/担当 ... どちらでも可)。"""
     by_key = {}
     for p in props:
         by_key[p["id"].lower()] = p["id"]
         by_key[p["name"].lower()] = p["id"]
     shifts: list[Shift] = []
-    with path.open(encoding="utf-8-sig", newline="") as f:
-        lines = [ln for ln in f if ln.strip() and not ln.lstrip().startswith("#")]
-    reader = csv.DictReader(lines)
-    for i, row in enumerate(reader, start=2):
-        row = {(k or "").strip().lower(): (v or "").strip() for k, v in row.items()}
-        day = parse_day(row.get("date", ""))
-        pid = by_key.get(row.get("property", "").lower())
+    reader = csv.reader(io.StringIO(text.lstrip("\ufeff")))
+    header: list[str] | None = None
+    for row in reader:
+        n = reader.line_num
+        if not row or not any(c.strip() for c in row):
+            continue  # 空行(スプレッドシートの空白行を含む)
+        if row[0].lstrip().startswith("#"):
+            continue  # コメント行
+        if header is None:
+            header = [HEADERS.get(c.strip().lower(), "") for c in row]
+            missing = [k for k in ("date", "property", "staff") if k not in header]
+            if missing:
+                warnings.append(f"{label}: 1行目の見出しに「日付・物件・担当」の列が必要です(読み取れなかった列: {', '.join(missing)})")
+                return []
+            continue
+        d: dict[str, str] = {}
+        for key, cell in zip(header, row):
+            if key and key not in d:
+                d[key] = cell.strip()
+        day = parse_day(d.get("date", ""))
+        pid = by_key.get(d.get("property", "").lower())
         if not day:
-            warnings.append(f"shifts.csv {i}行目: 日付「{row.get('date', '')}」を読み取れません(例: 2026-12-05)")
+            warnings.append(f"{label} {n}行目: 日付「{d.get('date', '')}」を読み取れません(例: 2026-12-05)")
             continue
         if not pid:
-            warnings.append(f"shifts.csv {i}行目: 物件「{row.get('property', '')}」が config.yml にありません")
+            warnings.append(f"{label} {n}行目: 物件「{d.get('property', '')}」が config.yml にありません")
             continue
-        if not row.get("staff"):
-            warnings.append(f"shifts.csv {i}行目: 担当者が空欄です")
+        if not d.get("staff"):
+            warnings.append(f"{label} {n}行目: 担当者が空欄です")
             continue
-        shifts.append(Shift(day, pid, row["staff"], row.get("start", ""), row.get("end", ""), row.get("note", "")))
+        st, en = normalize_time(d.get("start", "")), normalize_time(d.get("end", ""))
+        if st is None or en is None:
+            warnings.append(f"{label} {n}行目: 時刻を読み取れません(例: 10:00)。終日の予定として扱います")
+            st = en = ""
+        if not st or not en:
+            st = en = ""  # 片方だけなら終日にする
+        shifts.append(Shift(day, pid, d["staff"], st, en, d.get("note", "")))
     return shifts
+
+
+def load_shifts(path: Path, props: list[dict], warnings: list[str]) -> list[Shift]:
+    if not path.exists():
+        return []
+    return parse_shifts(path.read_text(encoding="utf-8-sig"), props, warnings, "shifts.csv")
+
+
+def load_shift_text(url: str, state_dir: Path, warnings: list[str], fetcher=None) -> str:
+    """Googleスプレッドシート(ウェブに公開したCSV)を取得する。失敗したら前回の内容を使う。"""
+    cache = state_dir / "last_good"
+    cache.mkdir(parents=True, exist_ok=True)
+    path = cache / "shifts.csv"
+    try:
+        text = (fetcher or fetch_csv)(url)
+        path.write_text(text, encoding="utf-8")
+        return text
+    except Exception as e:  # noqa: BLE001
+        reason = str(e)[:100]  # URL自体は含まれない
+        if path.exists():
+            warnings.append(f"スプレッドシートを取得できなかったため、前回取得したシフトを表示しています({reason})")
+            return path.read_text(encoding="utf-8")
+        warnings.append(f"スプレッドシートを取得できず、シフトは空の状態です。URLと「ウェブに公開」の設定を確認してください({reason})")
+        return ""
+
+
+def load_discord_text(token: str, channel: str, props: list[dict], today: date, state_dir: Path, warnings: list[str]) -> str:
+    """Discordの専用チャンネルからシフトを読む。失敗したら前回の内容を使う。"""
+    import discord_shifts as ds
+
+    cache = state_dir / "last_good"
+    cache.mkdir(parents=True, exist_ok=True)
+    path = cache / "discord_shifts.csv"
+    try:
+        text, todo = ds.read_shifts(token, channel, props, today, warnings)
+        path.write_text(text, encoding="utf-8")
+        ds.acknowledge(token, channel, todo)
+        return text
+    except Exception as e:  # noqa: BLE001
+        reason = str(e)[:120]  # トークンは含まれない
+        if path.exists():
+            warnings.append(f"Discordを読めなかったため、前回読み取ったシフトを表示しています({reason})")
+            return path.read_text(encoding="utf-8")
+        warnings.append(f"Discordを読めず、Discord分のシフトは空の状態です({reason})")
+        return ""
 
 
 def attach_shifts(cleanings: list[Cleaning], shifts: list[Shift], reservations: dict[str, list[Span]]) -> list[Cleaning]:
@@ -242,19 +337,26 @@ def parse_feed_list(text: str) -> list[tuple[str, str, str]]:
     return feeds
 
 
-def fetch(url: str, timeout: int = 20, retries: int = 2) -> str:
+def fetch(url: str, timeout: int = 20, retries: int = 2, expect: str | None = "BEGIN:VCALENDAR") -> str:
     last: Exception | None = None
     for _ in range(retries + 1):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "minpaku-calendar/1.0"})
             with urllib.request.urlopen(req, timeout=timeout) as res:
                 body = res.read().decode("utf-8", errors="replace")
-            if "BEGIN:VCALENDAR" not in body:
+            if expect and expect not in body:
                 raise ValueError("iCalではない応答でした")
             return body
         except (urllib.error.URLError, TimeoutError, ValueError, OSError) as e:
             last = e
     raise RuntimeError(str(last))
+
+
+def fetch_csv(url: str) -> str:
+    body = fetch(url, expect=None)
+    if body.lstrip().lower().startswith(("<!doctype", "<html")):
+        raise ValueError("CSVではなくWebページが返りました(「ウェブに公開」の設定を確認してください)")
+    return body
 
 
 def collect(feeds, state_dir: Path, now: datetime, fetcher=fetch):
@@ -455,14 +557,38 @@ def build(args) -> int:
     for p in props:
         cleanings += compute_cleanings(p["id"], reservations[p["id"]])
 
+    shifts_source = "file"
     if args.demo:
         shifts = demo_shifts(cleanings, today)
     else:
-        shifts = load_shifts(ROOT / "shifts.csv", props, warnings)
+        sheet_url = os.environ.get("SHIFTS_CSV_URL", "").strip()
+        if sheet_url:  # Googleスプレッドシートが設定されていれば、そちらを使う(shifts.csv は使わない)
+            shifts_source = "sheet"
+            shifts = parse_shifts(load_shift_text(sheet_url, ROOT / ".state", warnings), props, warnings, "スプレッドシート")
+        else:
+            shifts = load_shifts(ROOT / "shifts.csv", props, warnings)
+    token = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
+    channel = os.environ.get("DISCORD_CHANNEL_ID", "").strip()
+    if token and channel and not args.demo:  # Discordの書き込みからのシフトを、上のシフトに足す
+        shifts_source = "discord"
+        shifts += parse_shifts(load_discord_text(token, channel, props, today, ROOT / ".state", warnings),
+                               props, warnings, "Discord")
     cleanings = attach_shifts(cleanings, shifts, reservations)
 
     lo, hi = today - timedelta(days=60), today + timedelta(days=365)
     cleanings = [c for c in cleanings if lo <= c.day <= hi]
+
+    if args.summary:
+        def srow(c: Cleaning) -> dict:
+            return {"p": pname[c.prop], "staff": [x.staff for x in c.shifts], "same": c.same_day}
+        tomorrow = today + timedelta(days=1)
+        soon = today + timedelta(days=2)
+        Path(args.summary).write_text(json.dumps({
+            "today": today.isoformat(),
+            "clean_today": [srow(c) for c in cleanings if c.day == today],
+            "clean_tomorrow": [srow(c) for c in cleanings if c.day == tomorrow],
+            "unassigned_soon": sum(1 for c in cleanings if today <= c.day <= soon and not c.shifts),
+        }, ensure_ascii=False), encoding="utf-8")
 
     # トークン(URLの一部)。推測されにくい文字列を Secrets に入れてください。
     owner_tok = os.environ.get("OWNER_TOKEN", "").strip()
@@ -534,6 +660,7 @@ def build(args) -> int:
         for pid, bs in blocks.items()}
     owner_data["feeds"] = feed_status
     owner_data["warnings"] = warnings
+    owner_data["shifts_source"] = shifts_source
     owner_data["links"] = {"reservations": "reservations.ics", "cleaning": "cleaning.ics", "props": prop_files,
                            "staff_dir": staff_dir, "staff_files": staff_files, "demo": bool(args.demo)}
 
@@ -563,6 +690,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", default="site")
     ap.add_argument("--demo", action="store_true", help="デモデータで生成する")
     ap.add_argument("--now", help="テスト用: 現在日時を固定(ISO形式)")
+    ap.add_argument("--summary", help="今日・明日の清掃の要約をJSONで書き出す先(Discord投稿用。公開サイトには含めない)")
     return build(ap.parse_args(argv))
 
 
