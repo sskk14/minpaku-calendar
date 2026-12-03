@@ -57,7 +57,19 @@ jobs:
           SHIFTS_CSV_URL: ${{ secrets.SHIFTS_CSV_URL }}
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
-        run: python scripts/build.py --out site
+        run: python scripts/build.py --out site --summary summary.json --requests post-request.json
+
+      # Discordで「カレンダー」と書き込まれていたときだけ、画像を投稿する(失敗しても、ページの更新は止めない)
+      - name: Post image on request
+        if: ${{ hashFiles('post-request.json') != '' }}
+        continue-on-error: true
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
+        run: |
+          fc-list :lang=ja | grep -q . || (sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk)
+          python scripts/notify.py --site site --summary summary.json --requests post-request.json
 
       - name: Save last good feeds
         uses: actions/cache/save@v4
