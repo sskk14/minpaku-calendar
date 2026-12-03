@@ -2,11 +2,13 @@ name: update-calendar
 
 on:
   schedule:
+    # 20分おきに実行(UTC基準ですが、間隔だけなので日本時間でも同じです)。
+    # 頻度を変えるときはここだけ直します。最短は5分です。README の「更新頻度と無料枠」を参照。
     - cron: "*/20 * * * *"
-  workflow_dispatch: {}
+  workflow_dispatch: {}          # 手動実行(Actions タブの「Run workflow」)
   push:
     branches: [main]
-    paths:
+    paths:                       # シフトや設定を保存したら、すぐに作り直す
       - "shifts.csv"
       - "config.yml"
       - "scripts/**"
@@ -39,6 +41,7 @@ jobs:
 
       - run: pip install -r requirements.txt
 
+      # 取得に失敗したときのために、前回成功したiCalを引き継ぐ
       - name: Restore last good feeds
         uses: actions/cache/restore@v4
         with:
@@ -51,6 +54,9 @@ jobs:
           ICAL_FEEDS: ${{ secrets.ICAL_FEEDS }}
           OWNER_TOKEN: ${{ secrets.OWNER_TOKEN }}
           STAFF_TOKEN: ${{ secrets.STAFF_TOKEN }}
+          SHIFTS_CSV_URL: ${{ secrets.SHIFTS_CSV_URL }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
         run: python scripts/build.py --out site
 
       - name: Save last good feeds
