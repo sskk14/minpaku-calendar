@@ -8,13 +8,13 @@
 <style>
 :root{
   --bg:#faf9f7; --card:#ffffff; --fg:#1f2328; --muted:#6b7280; --line:#e6e2da; --soft:#f3f1ec;
-  --today:#fff6d6; --sat:#2563eb; --sun:#dc2626; --ok:#15803d; --todo:#b91c1c; --warn:#b45309;
+  --today:#fff6d6; --sat:#2563eb; --sun:#dc2626; --ok:#15803d; --assist:#2563eb; --todo:#b91c1c; --warn:#b45309;
   --warnbg:#fff4e0; --errbg:#fde8e8; --blk:#9ca3af;
 }
 @media (prefers-color-scheme: dark){
   :root{
     --bg:#16181b; --card:#1e2125; --fg:#e8e6e1; --muted:#9aa0a6; --line:#33373d; --soft:#272a2f;
-    --today:#3b3414; --sat:#7aa7ff; --sun:#ff8a8a; --ok:#4ade80; --todo:#ff8a8a; --warn:#fbbf24;
+    --today:#3b3414; --sat:#7aa7ff; --sun:#ff8a8a; --ok:#4ade80; --assist:#3b82f6; --todo:#ff8a8a; --warn:#fbbf24;
     --warnbg:#3a2d12; --errbg:#3d1f1f; --blk:#6b7280;
   }
 }
@@ -69,6 +69,9 @@ nav button[aria-selected=true]{color:var(--fg);border-bottom-color:var(--fg);fon
 .cm.ok{background:var(--ok);color:#fff}
 .cm.todo{border-color:var(--muted);color:var(--muted)}
 .cm.extra{border-style:dashed}
+.cm.as{border-radius:6px;background:var(--assist);color:#fff;border-color:transparent;width:auto;height:20px;padding:0 5px;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;justify-content:center}
+.tl-assist .tl-name{font-weight:700}
+.badge.assist{background:var(--assist);color:#fff}
 .cm.same{box-shadow:0 0 0 2px #f59e0b}
 .legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin:10px 2px;color:var(--muted);font-size:12px;align-items:center}
 .legend>span{display:inline-flex;align-items:center;gap:6px}
@@ -163,6 +166,13 @@ function fmtJst(iso){
     return new Intl.DateTimeFormat("ja-JP", {timeZone:"Asia/Tokyo", month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit"}).format(new Date(iso));
   } catch (e) { return iso; }
 }
+function assistsOn(d){ return (DATA.assists || []).filter(a => dn(a.d) === d); }
+function assistDetail(list){
+  const d = dn(list[0].d);
+  return el("div", {}, el("b", {}, "アシスタント"), " " + label(d),
+    el("div", {}, list.map(a => el("span", {class:"who"}, a.staff + (timeText(a) ? " " + timeText(a) : "")))),
+    list.some(a => a.note) ? el("div", {class:"muted"}, list.filter(a => a.note).map(a => a.note).join(" / ")) : null);
+}
 function who(c){ return c.shifts.map(s => s.staff); }
 function timeText(s){ return s.start && s.end ? s.start + "–" + s.end : ""; }
 
@@ -192,7 +202,7 @@ function renderTimeline(root){
   const avail = Math.max(document.getElementById("view").clientWidth - 32, 300) - 112 - 4;
   CW = Math.min(tl.shot ? 80 : 64, Math.max(30, Math.floor(avail / tl.span)));
   const days = Array.from({length: tl.span}, (_, i) => tl.start + i);
-  const detail = el("div", {class:"detail"}, el("span", {class:"muted"}, "予約の帯や、清掃のマークをタップすると詳細が出ます。"));
+  const detail = el("div", {class:"detail"}, el("span", {class:"muted"}, "予約の帯や、清掃・アシスタントのマークをタップすると詳細が出ます。"));
   tl.detail = tl.shot ? null : detail;
 
   const toolbar = el("div", {class:"toolbar"},
@@ -248,6 +258,21 @@ function renderTimeline(root){
     return el("div", {class:"tl-row"}, el("div", {class:"tl-name", title:p.name}, el("i", {style:`background:${p.color}`}), p.name), track);
   });
 
+  if ((DATA.assists || []).length){
+    const track = el("div", {class:"days", style:`width:${CW * tl.span}px`},
+      days.map(d => el("div", {class:"cell" + (wdOf(d) === 6 ? " sat" : wdOf(d) === 0 ? " sun" : "") + (d === TODAY ? " today" : ""), style:`width:${CW}px`})));
+    for (const d of days){
+      const list = assistsOn(d);
+      list.slice(0, 2).forEach((a, i) => {
+        const more = i === 1 && list.length > 2 ? list.length - 1 : 0;  // 3人以上の日は、2つ目に人数を出す
+        track.append(el("div", {class:"cm as", style:`left:${(d - tl.start) * CW + 3}px;top:${i ? 29 : 5}px;width:${CW - 6}px`,
+          title:`アシスタント ${label(d)} ` + list.map(x => x.staff).join("・"),
+          onclick: () => showDetail(assistDetail(list))}, more ? "他" + more + "人" : a.staff));
+      });
+    }
+    rows.push(el("div", {class:"tl-row tl-assist"}, el("div", {class:"tl-name", title:"アシスタント"}, el("i", {style:"background:var(--assist)"}), "アシスタント"), track));
+  }
+
   const legend = el("div", {class:"legend"},
     el("span", {}, "帯 = 宿泊(A: Airbnb / B: Booking.com)"),
     el("span", {}, el("span", {class:"cm ok"}, "田"), " 清掃(担当者の頭文字)"),
@@ -292,18 +317,31 @@ function renderCleanings(root){
       : el("label", {}, el("input", {type:"checkbox", checked: cl.onlyTodo, onchange: e => { cl.onlyTodo = e.target.checked; redraw(); }}), "未割当だけ表示"));
   root.append(toolbar);
 
-  if (!items.length){
+  let helpers = (DATA.assists || []).filter(a => dn(a.d) >= TODAY - 1 && dn(a.d) <= TODAY + cl.range);
+  if (cl.staff) helpers = helpers.filter(a => a.staff === cl.staff);
+  if (!staffMode && cl.onlyTodo) helpers = [];
+  if (!items.length && !helpers.length){
     root.append(el("div", {class:"empty"}, "該当する清掃はありません。"));
     return;
   }
   const groups = new Map();
   for (const c of items){ if (!groups.has(c.d)) groups.set(c.d, []); groups.get(c.d).push(c); }
-  for (const [d, list] of groups){
+  for (const a of helpers){ if (!groups.has(a.d)) groups.set(a.d, []); groups.get(a.d).push({assist:a, d:a.d}); }
+  const order = [...groups.keys()].sort();
+  for (const d of order){
+    const list = groups.get(d);
     const n = dn(d), w = wdOf(n);
     root.append(el("div", {class:"day-group"},
       el("div", {class:"day-title" + (w === 6 ? " sat" : w === 0 ? " sun" : "")}, label(n), el("span", {class:"rel"}, relLabel(n))),
       list.map(c => {
-        const p = PROPS[c.p];
+        const p = c.assist ? null : PROPS[c.p];
+        if (c.assist){
+          return el("div", {class:"item"}, el("div", {class:"dot", style:"background:var(--assist)"}),
+            el("div", {class:"main"},
+              el("div", {}, el("span", {class:"name"}, "アシスタント")),
+              el("div", {}, el("span", {class:"who"}, c.assist.staff + (timeText(c.assist) ? " " + timeText(c.assist) : ""))),
+              c.assist.note ? el("div", {class:"sub"}, c.assist.note) : null));
+        }
         const shifts = cl.staff ? c.shifts.filter(s => s.staff === cl.staff) : c.shifts;
         return el("div", {class:"item"}, el("div", {class:"dot", style:`background:${p.color}`}),
           el("div", {class:"main"},
@@ -380,11 +418,17 @@ function renderShot(root){
           c.extra ? el("span", {class:"badge extra"}, "予約外") : null),
         c.shifts.length ? el("div", {}, c.shifts.map(s => el("span", {class:"who"}, s.staff + (timeText(s) ? " " + timeText(s) : "")))) : null));
   };
+  const assistEl = a => el("div", {class:"item"}, el("div", {class:"dot", style:"background:var(--assist)"}),
+    el("div", {class:"main"},
+      el("div", {}, el("span", {class:"name"}, "アシスタント")),
+      el("div", {}, el("span", {class:"who"}, a.staff + (timeText(a) ? " " + timeText(a) : "")))));
   const col = (name, n) => {
     const list = DATA.cleanings.filter(c => dn(c.d) === n);
+    const helpers = (DATA.assists || []).filter(a => dn(a.d) === n);
     const kids = list.slice(0, 8).map(itemEl);
     if (list.length > 8) kids.push(el("div", {class:"shot-empty"}, "ほか " + (list.length - 8) + " 件"));
     if (!list.length) kids.push(el("div", {class:"shot-empty"}, "清掃の予定はありません"));
+    kids.push(...helpers.slice(0, 6).map(assistEl));
     return el("div", {}, el("h3", {}, name + " " + label(n) + " の清掃(" + list.length + "件)"), kids);
   };
   root.append(el("div", {class:"shot-grid"}, col("今日", TODAY), col("明日", TODAY + 1)));
