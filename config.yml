@@ -12,4 +12,4 @@ properties:
   - {id: kusaba-4f, name: 草葉4F, color: "#a0c25a"}
   - {id: minamikumamoto, name: 南熊本, color: "#b07aa1"}
   - {id: ansei, name: 安政, color: "#9c755f"}
-  - {id: p10, name: 物件10, color: "#e15759"}
+  - {id: room425, name: "425", color: "#e15759"}
