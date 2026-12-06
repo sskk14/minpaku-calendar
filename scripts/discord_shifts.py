@@ -6,6 +6,7 @@
     12/5 水前寺2F 太郎・花子 10:00-14:00 清掃
     2027/1/8 物件03 次郎
 
+    12/5 花子 アシスタント                   (アシスタントのシフト。全施設の担当なので、物件名は不要)
     12/5・12/8・12/12 水前寺2F 太郎         (日付をまとめて指定)
     12/1〜12/31 水前寺2F 太郎 全部          (期間内の、その物件の清掃すべてを太郎さんに)
 
@@ -39,6 +40,7 @@ STAFF_SPLIT = re.compile(r"[、,，・/／&＆]+")
 RANGE_SEP = re.compile(r"\s*(?:[~〜～\-–—ー]|から)\s*")
 LIST_SEP = re.compile(r"\s*[、,，・]\s*")
 ALL_WORDS = re.compile(r"全部|すべて|全て|毎回")
+ASSIST_RE = re.compile(r"アシスタント|アシスト|補助")
 COMMAND_RE = re.compile(r"^[!/]?\s*(カレンダー|calendar|cal)\s*$", re.IGNORECASE)
 DONE = "\U0001F4F7"  # 📷 (画像を投稿したしるし)
 COMMAND_WINDOW_HOURS = 6
@@ -90,7 +92,7 @@ def parse_line(line: str, props: list[dict], today: date):
     text = norm(line).strip()
     if not text:
         return None
-    if not DATE_RE.search(text) and "清掃" not in text:
+    if not DATE_RE.search(text) and "清掃" not in text and not ASSIST_RE.search(text):
         return None  # 雑談は無視する
     if not DATE_RE.search(text):
         return ("ng", "日付が読み取れません")
@@ -110,8 +112,13 @@ def parse_line(line: str, props: list[dict], today: date):
         return ("ng", "日付が正しくありません")
     kind, days, ds_, de_ = got
     rest = text[:ds_] + " " + text[de_:]
+    is_assist = bool(ASSIST_RE.search(rest))
+    rest = ASSIST_RE.sub(" ", rest)
+    kind_val = "assist" if is_assist else ""
     is_all = bool(ALL_WORDS.search(rest))
     rest = ALL_WORDS.sub(" ", rest)
+    if is_assist and kind == "range":
+        return ("ng", "アシスタントは、期間では指定できません。日付を「12/5・12/8」のように並べてください")
     if kind == "range" and not is_all:
         return ("ng", "期間で指定するときは、最後に「全部」を付けてください(例: 12/1〜12/31 水前寺2F 太郎 全部)")
     if is_all and kind != "range":
@@ -133,7 +140,7 @@ def parse_line(line: str, props: list[dict], today: date):
                 i = low.index(k)
                 found, rest = p, rest[:i] + " " + rest[i + len(k):]
                 break
-    if not found:
+    if not found and not is_assist:
         return ("ng", "物件名が読み取れません(config.yml の物件名と同じ書き方にしてください)")
     rest = re.sub(r"清掃|掃除|クリーニング", " ", rest)
     rest = re.sub(r"[\s　]+", " ", rest).strip(" 　:：-–—,，、")
@@ -143,12 +150,12 @@ def parse_line(line: str, props: list[dict], today: date):
     out = []
     for n in names:
         if kind == "range":
-            out.append({"date": days[0].isoformat(), "until": days[1].isoformat(), "property": found["id"],
-                        "staff": n, "start": start, "end": end})
+            out.append({"date": days[0].isoformat(), "until": days[1].isoformat(), "property": found["id"] if found and not is_assist else "",
+                        "staff": n, "start": start, "end": end, "kind": kind_val})
         else:
             for dd in days:
-                out.append({"date": dd.isoformat(), "until": "", "property": found["id"],
-                            "staff": n, "start": start, "end": end})
+                out.append({"date": dd.isoformat(), "until": "", "property": found["id"] if found and not is_assist else "",
+                            "staff": n, "start": start, "end": end, "kind": kind_val})
     return ("ok", out)
 
 
@@ -169,14 +176,14 @@ def judge_message(content: str, props: list[dict], today: date):
 def rows_to_csv(rows: list[dict]) -> str:
     out = io.StringIO()
     w = csv.writer(out, lineterminator="\n")
-    w.writerow(["date", "property", "staff", "start", "end", "note", "until"])
+    w.writerow(["date", "property", "staff", "start", "end", "note", "until", "kind"])
     seen = set()
     for r in rows:
-        key = (r["date"], r.get("until", ""), r["property"], r["staff"])
+        key = (r["date"], r.get("until", ""), r["property"], r["staff"], r.get("kind", ""))
         if key in seen:
             continue  # 同じ内容が重なっていても1件にする
         seen.add(key)
-        w.writerow([r["date"], r["property"], r["staff"], r["start"], r["end"], "", r.get("until", "")])
+        w.writerow([r["date"], r["property"], r["staff"], r["start"], r["end"], "", r.get("until", ""), r.get("kind", "")])
     return out.getvalue()
 
 

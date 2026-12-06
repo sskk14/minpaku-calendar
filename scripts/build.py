@@ -158,6 +158,7 @@ class Shift:
     end: str
     note: str
     until: date | None = None   # 期間指定(「全部」)のとき、期間の最後の日。day〜until の清掃すべてが対象
+    kind: str = "clean"         # "clean"(清掃) または "assist"(アシスタント)
 
 
 @dataclass
@@ -196,6 +197,7 @@ HEADERS = {
     "start": "start", "開始": "start", "開始時刻": "start",
     "end": "end", "終了": "end", "終了時刻": "end",
     "note": "note", "メモ": "note", "備考": "note",
+    "種別": "kind", "区分": "kind", "kind": "kind",
     "until": "until", "終了日": "until", "まで": "until", "期間の終わり": "until",
 }
 
@@ -216,6 +218,15 @@ def normalize_time(text: str) -> str | None:
     if h > 23 or mi > 59:
         return None
     return f"{h:02d}:{mi:02d}"
+
+
+def norm_kind(v: str) -> str | None:
+    t = (v or "").strip().lower().replace(" ", "")
+    if t in ("", "清掃", "掃除", "clean", "cleaning"):
+        return "clean"
+    if t in ("アシスタント", "アシスト", "補助", "assist", "assistant"):
+        return "assist"
+    return None
 
 
 def parse_shifts(text: str, props: list[dict], warnings: list[str], label: str = "shifts.csv") -> list[Shift]:
@@ -249,7 +260,13 @@ def parse_shifts(text: str, props: list[dict], warnings: list[str], label: str =
         if not day:
             warnings.append(f"{label} {n}行目: 日付「{d.get('date', '')}」を読み取れません(例: 2026-12-05)")
             continue
-        if not pid:
+        kind_raw = norm_kind(d.get("kind", ""))
+        if kind_raw is None:
+            warnings.append(f"{label} {n}行目: 種別「{d.get('kind', '')}」を読み取れません(空欄=清掃 / アシスタント)。清掃として扱います")
+            kind_raw = "clean"
+        if kind_raw == "assist":
+            pid = ""  # アシスタントは全施設の担当なので、物件は使わない
+        elif not pid:
             warnings.append(f"{label} {n}行目: 物件「{d.get('property', '')}」が config.yml にありません")
             continue
         if not d.get("staff"):
@@ -262,12 +279,14 @@ def parse_shifts(text: str, props: list[dict], warnings: list[str], label: str =
         if not st or not en:
             st = en = ""  # 片方だけなら終日にする
         until = None
-        if d.get("until"):
+        if d.get("until") and kind_raw == "assist":
+            warnings.append(f"{label} {n}行目: アシスタントには期間の指定は使えません。その日だけの予定として扱います")
+        elif d.get("until"):
             until = parse_day(d["until"])
             if not until or until < day:
                 warnings.append(f"{label} {n}行目: 期間の終わり「{d['until']}」を読み取れません。この行は、その日だけの予定として扱います")
                 until = None
-        shifts.append(Shift(day, pid, d["staff"], st, en, d.get("note", ""), until))
+        shifts.append(Shift(day, pid, d["staff"], st, en, d.get("note", ""), until, kind_raw))
     return shifts
 
 
@@ -464,6 +483,15 @@ def demo_shifts(cleanings: list[Cleaning], today: date) -> list[Shift]:
         shifts.append(Shift(c.day, c.prop, staff[k % 3], "10:30" if timed else "", "13:30" if timed else "",
                             "布団カバー交換" if k % 4 == 0 else ""))
         k += 1
+    # アシスタント(参考表示用): 全施設の担当なので、物件とは関係なく日ごとに入る
+    helpers = ["山田", "高橋"]
+    for i in range(0, 16):
+        day = today + timedelta(days=i - 1)
+        if i % 5 == 4:
+            continue  # 誰もいない日
+        shifts.append(Shift(day, "", helpers[i % 2], "09:00" if i % 3 == 0 else "", "17:00" if i % 3 == 0 else "", "", None, "assist"))
+        if i % 6 == 2:  # 2人体制の日
+            shifts.append(Shift(day, "", helpers[(i + 1) % 2], "", "", "", None, "assist"))
     return shifts
 
 
@@ -604,10 +632,12 @@ def build(args) -> int:
         shifts_source = "discord"
         shifts += parse_shifts(load_discord_text(token, channel, props, today, ROOT / ".state", warnings),
                                props, warnings, "Discord")
-    cleanings = attach_shifts(cleanings, shifts, reservations)
+    assists = sorted((x for x in shifts if x.kind == "assist"), key=lambda x: (x.day, x.staff))
+    cleanings = attach_shifts(cleanings, [x for x in shifts if x.kind != "assist"], reservations)
 
     lo, hi = today - timedelta(days=60), today + timedelta(days=365)
     cleanings = [c for c in cleanings if lo <= c.day <= hi]
+    assists = [x for x in assists if lo <= x.day <= hi]
 
     if args.requests:  # 画像の投稿を求める書き込みがあれば、IDを書き出す(なければファイルを作らない)
         rp = Path(args.requests)
@@ -625,6 +655,8 @@ def build(args) -> int:
             "today": today.isoformat(),
             "clean_today": [srow(c) for c in cleanings if c.day == today],
             "clean_tomorrow": [srow(c) for c in cleanings if c.day == tomorrow],
+            "assist_today": [{"staff": x.staff} for x in assists if x.day == today],
+            "assist_tomorrow": [{"staff": x.staff} for x in assists if x.day == tomorrow],
             "unassigned_soon": sum(1 for c in cleanings if today <= c.day <= soon and not c.shifts),
         }, ensure_ascii=False), encoding="utf-8")
 
@@ -662,10 +694,21 @@ def build(args) -> int:
         fn = f"prop-{p['id']}.ics"
         (out / owner_dir / fn).write_text(make_ics(f"予約 {p['name']}", res_items(p["id"]), now), encoding="utf-8", newline="")
         prop_files.append({"name": p["name"], "file": fn})
+    def assist_item(x: Shift) -> dict:
+        item = {"uid": f"assist|{x.day}|{x.staff}", "summary": f"アシスタント({x.staff})",
+                "description": x.note or "", "start": x.day, "end": x.day + timedelta(days=1)}
+        if valid_time(x.start) and valid_time(x.end):
+            item.update(start_time=x.start, end_time=x.end)
+        return item
+
     clean_all = [cleaning_item(c, pname[c.prop]) for c in cleanings]
     cleaning_ics = make_ics("清掃(全物件)", clean_all, now)
     (out / owner_dir / "cleaning.ics").write_text(cleaning_ics, encoding="utf-8", newline="")
     (out / staff_dir / "cleaning.ics").write_text(cleaning_ics, encoding="utf-8", newline="")
+    if assists:
+        assist_ics = make_ics("アシスタント(全物件)", [assist_item(x) for x in assists], now)
+        (out / owner_dir / "assist.ics").write_text(assist_ics, encoding="utf-8", newline="")
+        (out / staff_dir / "assist.ics").write_text(assist_ics, encoding="utf-8", newline="")
     staff_files = []
     for name in staff_names:
         items = []
@@ -673,8 +716,9 @@ def build(args) -> int:
             for s in c.shifts:
                 if s.staff == name:
                     items.append(cleaning_item(c, pname[c.prop], s))
+        items += [assist_item(x) for x in assists if x.staff == name]
         fn = f"staff-{slug(name)}.ics"
-        (out / staff_dir / fn).write_text(make_ics(f"清掃 {name}", items, now), encoding="utf-8", newline="")
+        (out / staff_dir / fn).write_text(make_ics(f"清掃・アシスタント {name}", items, now), encoding="utf-8", newline="")
         staff_files.append({"name": name, "file": fn})
 
     # ---- HTML ----
@@ -687,7 +731,9 @@ def build(args) -> int:
 
     base = {"title": cfg.get("title", "民泊カレンダー"), "generated": now.isoformat(), "today": today.isoformat(),
             "properties": [{"id": p["id"], "name": p["name"], "color": p["color"]} for p in props],
-            "cleanings": [cleaning_json(c) for c in cleanings]}
+            "cleanings": [cleaning_json(c) for c in cleanings],
+            "assists": [{"d": x.day.isoformat(), "staff": x.staff, "start": x.start if valid_time(x.start) else "",
+                         "end": x.end if valid_time(x.end) else "", "note": x.note} for x in assists]}
 
     owner_data = dict(base)
     owner_data["reservations"] = {

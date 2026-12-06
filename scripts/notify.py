@@ -71,6 +71,10 @@ def build_message(summary: dict) -> str:
 
     lines = [f"**{d.month}/{d.day}({WD[d.weekday()]}) 民泊カレンダー**",
              f"今日の清掃: {count(today_list)} / 明日の清掃: {count(tomorrow_list)}"]
+    for key, name in (("assist_today", "今日"), ("assist_tomorrow", "明日")):
+        lst = summary.get(key) or []
+        if lst:
+            lines.append(f"{name}のアシスタント: " + "、".join(x["staff"] for x in lst))
     if summary.get("unassigned_soon"):
         lines.append(f"⚠ 3日以内に、担当が決まっていない清掃が {summary['unassigned_soon']}件 あります")
     return "\n".join(lines)
