@@ -2,9 +2,9 @@ name: daily-discord
 
 on:
   schedule:
-    # 毎朝10時(日本時間)。cron はUTC基準なので、日本時間から9時間引いた「1:00」を指定しています。
-    # GitHubの定期実行は混み合うと数分〜十数分遅れることがあります。
-    - cron: "0 1 * * *"
+    # 毎朝7時(日本時間)。cron はUTC基準なので、日本時間から9時間引いた「前日の22:00」を指定しています。
+    # GitHubの定期実行は混み合うと、数分〜1時間ほど遅れることがあります(実際の投稿は7〜8時ごろ)。
+    - cron: "0 22 * * *"
   workflow_dispatch: {}          # 手動実行(Actions タブの「Run workflow」)でも投稿できます
 
 permissions:
